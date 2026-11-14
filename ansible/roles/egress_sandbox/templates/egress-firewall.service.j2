@@ -16,7 +16,9 @@ Environment=EGRESS_GID={{ egress_sandbox_group_info.gid }}
 Environment=EGRESS_PROFILE={{ egress_sandbox_profile }}
 Environment=EGRESS_ALLOW={{ egress_sandbox_allow | join(' ') }}
 ExecStart={{ egress_sandbox_firewall_bin }} apply
-ExecStop={{ egress_sandbox_firewall_bin }} clear
+# No ExecStop: restart is stop + start, and a stop that cleared was the gap
+# (12.11.2026, ~1 s of plain v4 egress). apply swaps without one; opening the
+# sandbox is an explicit `egress-firewall clear` (teardown, profile direct).
 
 [Install]
 WantedBy=multi-user.target

@@ -14,6 +14,10 @@ setup() {
     # with spaces were mangled.
     cat > "$STUB_DIR/sg" <<'EOF'
 #!/usr/bin/env bash
+case "$*" in *192.0.2.1*)
+    [ "${STUB_PROBE:-refused}" = refused ] || exit 124
+    echo "bash: connect: Connection refused" >&2; exit 1 ;;
+esac
 echo "sg-called group=$1"
 shift
 [ "$1" = "-c" ] && shift
@@ -325,6 +329,10 @@ EOF
 env_stub() {
     cat > "$STUB_DIR/sg" <<'STUB'
 #!/usr/bin/env bash
+case "$*" in *192.0.2.1*)
+    [ "${STUB_PROBE:-refused}" = refused ] || exit 124
+    echo "bash: connect: Connection refused" >&2; exit 1 ;;
+esac
 echo "sg-called group=$1"
 env | grep -E '^(AGENT_ENV_FILE|PINNED_MODE|HTTPS_PROXY)=' | sed 's/^/env:/'
 STUB
@@ -375,6 +383,10 @@ STUB
 @test "plain agent-run drops CLAUDE_CONFIG_DIR inherited from a claude-ge session" {
     cat > "$STUB_DIR/sg" <<'STUB'
 #!/usr/bin/env bash
+case "$*" in *192.0.2.1*)
+    [ "${STUB_PROBE:-refused}" = refused ] || exit 124
+    echo "bash: connect: Connection refused" >&2; exit 1 ;;
+esac
 echo "sg-called group=$1"
 env | grep -E '^(CLAUDE_CONFIG_DIR|HTTPS_PROXY)=' | sed 's/^/env:/'
 STUB
@@ -388,6 +400,10 @@ STUB
 @test "plain agent-run and claude-ge-safe drop ANTHROPIC_* inherited from a claude-glm session" {
     cat > "$STUB_DIR/sg" <<'STUB'
 #!/usr/bin/env bash
+case "$*" in *192.0.2.1*)
+    [ "${STUB_PROBE:-refused}" = refused ] || exit 124
+    echo "bash: connect: Connection refused" >&2; exit 1 ;;
+esac
 echo "sg-called group=$1"
 env | grep -E '^(CLAUDE_CONFIG_DIR|ANTHROPIC_[A-Z_]+|CLAUDE_CODE_[A-Z_]+|HTTPS_PROXY)=' | sed 's/^/env:/'
 STUB
@@ -429,6 +445,10 @@ STUB
 @test "claude-glm-safe exports its endpoint, model defaults, and secret env while dropping CLAUDE_CONFIG_DIR" {
     cat > "$STUB_DIR/sg" <<'STUB'
 #!/usr/bin/env bash
+case "$*" in *192.0.2.1*)
+    [ "${STUB_PROBE:-refused}" = refused ] || exit 124
+    echo "bash: connect: Connection refused" >&2; exit 1 ;;
+esac
 echo "sg-called group=$1"
 env | grep -E '^(CLAUDE_CONFIG_DIR|ANTHROPIC_[A-Z_]+|CLAUDE_CODE_[A-Z_]+|HTTPS_PROXY|PROXY_URL)=' | sed 's/^/env:/'
 STUB
@@ -466,4 +486,29 @@ EOF
     [[ "$output" == *"env:HTTPS_PROXY=http://user:secret@127.0.0.1:8129"* ]]
     [[ "$output" != *"env:CLAUDE_CONFIG_DIR="* ]]
     [[ "$output" != *"env:PROXY_URL="* ]]
+}
+
+# --- the policy must be in the kernel (14.11.2026) ---------------------------
+# The stub sg answers the probe connect to 192.0.2.1: "refused" is what the
+# REJECT rule gives; "timeout" is a SYN that left the machine.
+
+@test "starts when the probe is refused by the policy" {
+    printf 'PROXY_URL=http://u:p@127.0.0.1:8129\n' > "$ENV_FILE"; chmod 640 "$ENV_FILE"
+    run env STUB_PROBE=refused "$SCRIPT"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"sg-called group=agent-sandbox"* ]]
+}
+
+@test "refuses to start when the policy is not in the kernel" {
+    printf 'PROXY_URL=http://u:p@127.0.0.1:8129\n' > "$ENV_FILE"; chmod 640 "$ENV_FILE"
+    run env STUB_PROBE=timeout "$SCRIPT"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"egress policy for 'agent-sandbox' is not in place"* ]]
+    [[ "$output" != *"sg-called"* ]]
+}
+
+@test "the direct profile is not probed" {
+    run env STUB_PROBE=timeout AGENT_PROFILE=direct "$SCRIPT"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"sg-called"* ]]
 }

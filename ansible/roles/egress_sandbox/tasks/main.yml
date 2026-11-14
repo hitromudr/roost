@@ -254,6 +254,19 @@
     daemon_reload: true
   when: not ansible_check_mode
 
+# The unit has no ExecStop (a stop that cleared was the restart gap), so going
+# to 'direct' takes the rules down explicitly.
+- name: Clear the policy for the direct profile
+  ansible.builtin.command: "{{ egress_sandbox_firewall_bin }} clear"
+  environment:
+    EGRESS_GROUP: "{{ egress_sandbox_group }}"
+    EGRESS_PROFILE: pinned
+    EGRESS_GID: "0"
+  changed_when: false
+  when:
+    - egress_sandbox_profile == 'direct'
+    - not ansible_check_mode
+
 - name: Verify the policy is in place
   ansible.builtin.command: "{{ egress_sandbox_firewall_bin }} show"
   environment:

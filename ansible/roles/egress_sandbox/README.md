@@ -84,3 +84,17 @@ egress_sandbox_proxy_url: ""            # better supplied from a vault
 checks the outcome: a sandboxed process is rejected outbound, still reaches
 loopback, processes outside the group are unaffected, re-applying adds no
 duplicates, and `clear` restores everything.
+`tests/egress_firewall_swap.bats` runs the real script in a throwaway user and
+network namespace and snapshots the tables after every change: re-applying, or
+replacing the pre-14.11.2026 layout, never leaves the group's egress open.
+
+## Restart without a gap
+
+The rules live in a chain of their own (`egress-<group>`), entered from
+`OUTPUT` by one jump on the group. `apply` fills a fresh chain, puts the jump
+to it first, then drops the old chain and renames the fresh one — the policy is
+never down. The unit has no `ExecStop`: restart is stop + start, and a stop
+that cleared was the gap itself (12.11.2026, about a second of plain v4
+egress). Stopping the unit therefore leaves the rules in place; the sandbox is
+opened only by an explicit `egress-firewall clear` (teardown, profile
+`direct`).

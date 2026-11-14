@@ -196,6 +196,28 @@ if [ -n "${AGENT_DEBUG_ENV:-}" ]; then
 	echo "NO_PROXY=${NO_PROXY:-}"
 fi
 
+# The policy must be in the kernel, not only in a unit file (14.11.2026). The
+# proxy check above is one of two things that have to fail before a packet
+# leaves directly; the rules are the other, and nothing confirmed they were
+# there: a restart once took them down for about a second (12.11), a stopped
+# or failed unit, a manual `clear`. Reading the tables needs root, so ask the
+# kernel the way the agent would: one TCP connect, as the sandbox group, to
+# 192.0.2.1:9 (TEST-NET-1, documentation only). With the rules in place the
+# REJECT answers locally at once — "Connection refused". Anything else (a
+# timeout: the SYN left the machine; a connect) means they are not, and the
+# agent is not started. `direct` installs no rules and is not asked.
+POLICY_PROBE_ADDR=192.0.2.1
+if [ "$PROFILE" != direct ]; then
+	# The connect is expected to fail; set -e must not end the launcher on it.
+	probe_rc=0
+	probe_out="$(sg "$GROUP" -c "LC_ALL=C timeout 3 bash -c 'exec 3<>/dev/tcp/$POLICY_PROBE_ADDR/9'" 2>&1 >/dev/null)" \
+		|| probe_rc=$?
+	case "$probe_out" in
+		*"Connection refused"*) ;;
+		*) die "the egress policy for '$GROUP' is not in place: a connect to $POLICY_PROBE_ADDR:9 under the group gave rc=$probe_rc${probe_out:+ ($probe_out)} instead of an immediate refusal — refusing to start the agent. Check: systemctl status egress-firewall; sudo egress-firewall show." ;;
+	esac
+fi
+
 # Quote every argument so a prompt with spaces survives the trip through sg.
 printf -v args '%q ' "$COMMAND" "$@"
 

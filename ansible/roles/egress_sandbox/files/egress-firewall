@@ -6,9 +6,16 @@
 # and the same restrictions.
 #
 #   egress-firewall rules   print the rules that apply to this configuration
-#   egress-firewall apply   make them true (idempotent)
+#   egress-firewall apply   make them true (idempotent, swaps without a gap)
 #   egress-firewall clear   remove exactly the rules tagged as ours
 #   egress-firewall show    what is currently in place
+#
+# The rules live in a chain of their own, entered from OUTPUT by one jump that
+# matches the group. `apply` never takes the policy down to put it back: it
+# fills a fresh chain, puts the jump to it first in OUTPUT, and only then drops
+# the old chain and renames the fresh one into its place. Until 14.11.2026
+# the rules sat in OUTPUT itself and a restart was `clear` then `apply` — on
+# 12.11 the sandbox had about a second of plain v4 egress in between.
 #
 # `rules` exists so the policy can be tested without root and so a running
 # machine can be compared against what it should be. Configuration comes from
@@ -70,14 +77,6 @@ emit() {
 	echo "ip6tables $own -j REJECT --reject-with icmp6-port-unreachable -m comment $tag-deny"
 }
 
-# run_rule applies one emitted line with the given iptables verb.
-run_rule() {
-	local verb="$1" line="$2"
-	local bin="${line%% *}" args="${line#* }"
-	# shellcheck disable=SC2086 # args are ours, word splitting is intended
-	$bin "$verb" OUTPUT $args
-}
-
 # require_tools refuses before anything is applied, naming what is missing.
 #
 # The policy is made of iptables rules, and a host can simply not have the
@@ -98,33 +97,63 @@ require_tools() {
 	done
 }
 
-apply() {
-	[ "$PROFILE" = direct ] || require_tools
-	local line bin args
-	while read -r line; do
-		[ -z "$line" ] || [ "${line:0:1}" = "#" ] && continue
-		bin="${line%% *}"
-		args="${line#* }"
-		# -C asks "is this already here?", so re-running changes nothing.
-		# shellcheck disable=SC2086
-		if ! $bin -C OUTPUT $args 2>/dev/null; then
-			case "$args" in
-				*REJECT*) run_rule -A "$line" ;;  # deny goes to the end
-				*)        run_rule -I "$line" ;;  # accepts go to the front
-			esac
+# Chain names: derived from the group, not the gid, so `clear` finds them with
+# the gid unknown (teardown passes 0). 28 characters is the legacy limit.
+CHAIN="egress-${GROUP:0:18}"
+FRESH="$CHAIN-n"
+
+# drop_tagged deletes OUTPUT rules carrying our tag, except those that jump to
+# the chain named in $2 (empty: delete all). Legacy layouts kept every rule in
+# OUTPUT; they carry the same tag and go the same way.
+drop_tagged() {
+	local bin="$1" keep="${2:-}" spec
+	while read -r spec; do
+		[ -n "$spec" ] || continue
+		if [ -n "$keep" ] && [[ " $spec " == *" -j $keep "* ]]; then
+			continue
 		fi
-	done < <(emit)
+		# shellcheck disable=SC2086 # spec comes from iptables -S, split as printed
+		eval "$bin -D OUTPUT $spec" 2>/dev/null || true
+	done < <($bin -S OUTPUT 2>/dev/null | grep -- "--comment \"\?$GROUP" | sed 's/^-A OUTPUT //')
+}
+
+drop_chain() {
+	local bin="$1" chain="$2"
+	$bin -F "$chain" 2>/dev/null || true
+	$bin -X "$chain" 2>/dev/null || true
+}
+
+apply() {
+	[ "$PROFILE" = direct ] && return 0
+	require_tools
+	case "$GID" in *[!0-9]*) die "EGRESS_GID '$GID' is not a number" ;; esac
+	local bin line
+	for bin in iptables ip6tables; do
+		# A fresh chain left by an interrupted run is ours to reuse.
+		$bin -N "$FRESH" 2>/dev/null || $bin -F "$FRESH"
+		while read -r line; do
+			[ -z "$line" ] || [ "${line:0:1}" = "#" ] && continue
+			[ "${line%% *}" = "$bin" ] || continue
+			# shellcheck disable=SC2086 # args are ours, word splitting is intended
+			$bin -A "$FRESH" ${line#* }
+		done < <(emit)
+		# From here the new policy is in force; everything below only removes
+		# rules that are no longer reached first.
+		$bin -I OUTPUT 1 -m owner --gid-owner "$GID" -j "$FRESH" \
+			-m comment --comment "$GROUP-jump"
+		drop_tagged "$bin" "$FRESH"
+		drop_chain "$bin" "$CHAIN"
+		$bin -E "$FRESH" "$CHAIN"
+	done
 }
 
 clear_rules() {
 	local bin
 	for bin in iptables ip6tables; do
-		# Delete by comment tag: only rules this script installed carry it.
-		while read -r _num spec; do
-			[ -n "$spec" ] || continue
-			# shellcheck disable=SC2086
-			$bin -D OUTPUT $spec 2>/dev/null || true
-		done < <($bin -S OUTPUT 2>/dev/null | grep -- "--comment \"\?$GROUP" | sed 's/^-A OUTPUT /0 /')
+		# By comment tag: only rules this script installed carry it.
+		drop_tagged "$bin"
+		drop_chain "$bin" "$CHAIN"
+		drop_chain "$bin" "$FRESH"
 	done
 }
 
@@ -132,6 +161,7 @@ show() {
 	local bin
 	for bin in iptables ip6tables; do
 		$bin -S OUTPUT 2>/dev/null | grep -- "$GROUP" || true
+		$bin -S "$CHAIN" 2>/dev/null | grep -- '^-A' || true
 	done
 }
 
