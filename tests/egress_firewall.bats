@@ -112,3 +112,10 @@ rules() {
     run env PATH="$BATS_TEST_TMPDIR/bin" EGRESS_PROFILE=direct "$SCRIPT" apply
     [ "$status" -eq 0 ]
 }
+
+@test "egress-firewall.service.j2 quotes EGRESS_ALLOW so systemd keeps multiple destinations" {
+    local unit_tpl="$BATS_TEST_DIRNAME/../ansible/roles/egress_sandbox/templates/egress-firewall.service.j2"
+    # systemd splits unquoted Environment= on whitespace and silently drops the
+    # second entry when there is no '=' in it; the template must quote EGRESS_ALLOW.
+    grep -q '^Environment="EGRESS_ALLOW={{ egress_sandbox_allow | join' "$unit_tpl"
+}

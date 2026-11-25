@@ -14,7 +14,7 @@ RemainAfterExit=yes
 Environment=EGRESS_GROUP={{ egress_sandbox_group }}
 Environment=EGRESS_GID={{ egress_sandbox_group_info.gid }}
 Environment=EGRESS_PROFILE={{ egress_sandbox_profile }}
-Environment=EGRESS_ALLOW={{ egress_sandbox_allow | join(' ') }}
+Environment="EGRESS_ALLOW={{ egress_sandbox_allow | join(' ') }}"
 ExecStart={{ egress_sandbox_firewall_bin }} apply
 # No ExecStop: restart is stop + start, and a stop that cleared was the gap
 # (12.11.2026, ~1 s of plain v4 egress). apply swaps without one; opening the
