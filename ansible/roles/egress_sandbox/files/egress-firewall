@@ -25,12 +25,24 @@
 #   EGRESS_GID      numeric gid the rules match on
 #   EGRESS_PROFILE  pinned | proxied | direct
 #   EGRESS_ALLOW    space-separated destinations, only for `proxied`
+#   EGRESS_LAN      space-separated private destinations, for `pinned` and
+#                   `proxied` alike; anything outside the private ranges is
+#                   refused
+#
+# EGRESS_LAN exists because EGRESS_ALLOW is ignored on `pinned`, and that once
+# cost a stand its LAN without a word: on 2026-12-04 a run that did not pass
+# the profile fell back to `pinned`, the allow list (the home 192.168/16) was
+# dropped, and every session lost Forgejo and the other machines. The home
+# network is not "the internet"; it should not depend on which profile a run
+# happened to pick. It is held to private ranges so that it cannot become a
+# second, unnoticed allow list for public addresses.
 set -euo pipefail
 
 GROUP="${EGRESS_GROUP:-}"
 GID="${EGRESS_GID:-}"
 PROFILE="${EGRESS_PROFILE:-pinned}"
 ALLOW="${EGRESS_ALLOW:-}"
+LAN="${EGRESS_LAN:-}"
 
 die() { printf 'egress-firewall: %s\n' "$*" >&2; exit 1; }
 
@@ -39,6 +51,43 @@ case "$PROFILE" in
 	pinned|proxied|direct) ;;
 	*) die "unknown profile '$PROFILE' (expected pinned, proxied or direct)" ;;
 esac
+# is_private answers whether a destination lies inside the private ranges:
+# 10/8, 172.16/12, 192.168/16, 169.254/16 for v4; fc00::/7 and fe80::/10 for
+# v6. A prefix shorter than its range's own would reach past it, so it is not
+# private either.
+is_private() {
+	local dest="$1" addr len a b rest
+	addr="${dest%%/*}"
+	if [ "$addr" = "$dest" ]; then len=""; else len="${dest#*/}"; fi
+	if [[ "$addr" == *:* ]]; then
+		[ -n "$len" ] || len=128
+		[[ "$len" =~ ^[0-9]+$ ]] && [ "$len" -le 128 ] || return 1
+		addr="${addr,,}"
+		case "$addr" in
+			fc*|fd*) [ "$len" -ge 7 ] ;;
+			fe8*|fe9*|fea*|feb*) [ "$len" -ge 10 ] ;;
+			*) return 1 ;;
+		esac
+		return
+	fi
+	[[ "$addr" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]] || return 1
+	a="${BASH_REMATCH[1]}" b="${BASH_REMATCH[2]}"
+	for rest in "${BASH_REMATCH[@]:1}"; do [ "$rest" -le 255 ] || return 1; done
+	[ -n "$len" ] || len=32
+	[[ "$len" =~ ^[0-9]+$ ]] && [ "$len" -le 32 ] || return 1
+	if [ "$a" -eq 10 ]; then [ "$len" -ge 8 ]
+	elif [ "$a" -eq 172 ] && [ "$b" -ge 16 ] && [ "$b" -le 31 ]; then [ "$len" -ge 12 ]
+	elif [ "$a" -eq 192 ] && [ "$b" -eq 168 ]; then [ "$len" -ge 16 ]
+	elif [ "$a" -eq 169 ] && [ "$b" -eq 254 ]; then [ "$len" -ge 16 ]
+	else return 1
+	fi
+}
+
+for dest in $LAN; do
+	is_private "$dest" \
+		|| die "EGRESS_LAN entry '$dest' is not a private range — public destinations belong in EGRESS_ALLOW on the proxied profile"
+done
+
 # direct needs no gid: it installs nothing.
 if [ "$PROFILE" != direct ] && [ -z "$GID" ]; then
 	die "EGRESS_GID is not set — refusing to guess which group to restrict"
@@ -62,8 +111,15 @@ emit() {
 	echo "ip6tables -o lo $own -j ACCEPT -m comment $tag-lo"
 	echo "ip6tables -d ::1/128 $own -j ACCEPT -m comment $tag-loopback"
 
+	local dest
+	for dest in $LAN; do
+		case "$dest" in
+			*:*) echo "ip6tables -d $dest $own -j ACCEPT -m comment $tag-lan" ;;
+			*)   echo "iptables -d $dest $own -j ACCEPT -m comment $tag-lan" ;;
+		esac
+	done
+
 	if [ "$PROFILE" = proxied ]; then
-		local dest
 		for dest in $ALLOW; do
 			case "$dest" in
 				*:*) echo "ip6tables -d $dest $own -j ACCEPT -m comment $tag-allow" ;;

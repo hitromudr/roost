@@ -1,11 +1,6 @@
 ---
-- name: Validate the egress profile
-  ansible.builtin.assert:
-    that: egress_sandbox_profile in ['pinned', 'proxied', 'direct']
-    fail_msg: >-
-      egress_sandbox_profile is '{{ egress_sandbox_profile }}';
-      expected pinned, proxied or direct
-    quiet: true
+- name: Validate the configuration
+  ansible.builtin.import_tasks: validate.yml
 
 # Created before anything writes into it: several tasks below do, and a
 # missing directory fails them one by one.

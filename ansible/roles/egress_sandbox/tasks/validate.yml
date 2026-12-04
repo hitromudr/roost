@@ -1,0 +1,28 @@
+---
+# Checks that need neither root nor the machine: a separate file so the tests
+# can run them alone (tests/egress_sandbox_validate.bats).
+- name: Validate the egress profile
+  ansible.builtin.assert:
+    that: egress_sandbox_profile in ['pinned', 'proxied', 'direct']
+    fail_msg: >-
+      egress_sandbox_profile is '{{ egress_sandbox_profile }}';
+      expected pinned, proxied or direct
+    quiet: true
+
+# An allow list on pinned is a list the firewall ignores. On 2026-12-04 a run
+# that did not pass the profile fell back to pinned with
+# egress_sandbox_allow = [192.168.0.0/16, ROY] in group_vars: the unit was
+# written, the rules shrank to loopback, and every session on two stands lost
+# the LAN without a single warning. Refused now, before anything is written.
+- name: Refuse an allow list the profile would ignore
+  ansible.builtin.assert:
+    that: >-
+      egress_sandbox_profile == 'proxied'
+      or (egress_sandbox_allow | length == 0)
+    fail_msg: >-
+      egress_sandbox_allow ({{ egress_sandbox_allow | join(' ') }}) is only
+      honoured on the proxied profile, and the profile is
+      '{{ egress_sandbox_profile }}'. Set egress_sandbox_profile=proxied, or
+      move private ranges to egress_sandbox_lan (open on pinned too) and drop
+      the rest.
+    quiet: true

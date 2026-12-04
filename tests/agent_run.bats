@@ -109,13 +109,23 @@ EOF
     [[ "$output" == *"NO_PROXY=localhost,127.0.0.1,192.168.0.0/16,10.1.2.3"* ]]
 }
 
-@test "the pinned profile keeps only loopback off the proxy" {
+@test "the pinned profile keeps the LAN off the proxy too" {
+    # On pinned the role writes only egress_sandbox_lan into AGENT_DIRECT, and
+    # the firewall opens it there as well (2026-12-04: a LAN routed into the
+    # proxy answers 502, which looks exactly like the LAN being down).
     printf 'PROXY_URL=http://user:secret@127.0.0.1:8129\n' > "$ENV_FILE"
     chmod 600 "$ENV_FILE"
     run env AGENT_DEBUG_ENV=1 AGENT_PROFILE=pinned AGENT_DIRECT="192.168.0.0/16" "$SCRIPT"
     [ "$status" -eq 0 ]
-    [[ "$output" == *"NO_PROXY=localhost,127.0.0.1"* ]]
-    [[ "$output" != *"192.168"* ]]
+    [[ "$output" == *$'\n'"NO_PROXY=localhost,127.0.0.1,192.168.0.0/16"$'\n'* || "$output" == *$'\n'"NO_PROXY=localhost,127.0.0.1,192.168.0.0/16" ]]
+}
+
+@test "with nothing direct, pinned keeps only loopback off the proxy" {
+    printf 'PROXY_URL=http://user:secret@127.0.0.1:8129\n' > "$ENV_FILE"
+    chmod 600 "$ENV_FILE"
+    run env AGENT_DEBUG_ENV=1 AGENT_PROFILE=pinned AGENT_DIRECT="" "$SCRIPT"
+    [ "$status" -eq 0 ]
+    [ "$(printf '%s\n' "$output" | grep '^NO_PROXY=')" = "NO_PROXY=localhost,127.0.0.1" ]
 }
 
 @test "runs without an env file, for the direct profile" {

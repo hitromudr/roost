@@ -15,6 +15,16 @@ egress_sandbox_profile: pinned
 # colon is treated as IPv6.
 egress_sandbox_allow: []
 
+# Private destinations — the home network — reached directly on both pinned
+# and proxied. Only private ranges are accepted (10/8, 172.16/12, 192.168/16,
+# 169.254/16, fc00::/7, fe80::/10); a public address here is refused, so this
+# cannot widen the way out to the internet. The launcher keeps them off the
+# proxy, which has no route there.
+#
+# Separate from _allow because _allow means nothing on pinned, and a run that
+# fell back to pinned dropped a stand's LAN with it (2026-12-04).
+egress_sandbox_lan: []
+
 # Accounts to add to the group. They keep their primary group; membership
 # only matters for processes started through agent-run.
 egress_sandbox_users: []
