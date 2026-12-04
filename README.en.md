@@ -191,7 +191,7 @@ Six keys decide what kind of machine this becomes:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `egress_profile` | `pinned` | `pinned` — loopback only, out through a local proxy; `proxied` — plus the destinations in the ansible variable `egress_sandbox_allow` (`roost.conf` has no key for them); `direct` — no restrictions |
+| `egress_profile` | `pinned` | `pinned` — loopback only, out through a local proxy; `proxied` — plus the destinations in the ansible variable `egress_sandbox_allow` (`roost.conf` has no key for them; with any other profile a non-empty list fails the run); `direct` — no restrictions. The home network is the variable `egress_sandbox_lan`: open on both `pinned` and `proxied`, private ranges only |
 | `proxy_url` | empty | the proxy the agent goes out through. Written to `/etc/roost/agent-proxy.env` (0640) |
 | `expected_exit` | empty | the address the agent's traffic **should** leave from. `doctor` compares |
 | `terminal` | `true` | whether to install the terminal |

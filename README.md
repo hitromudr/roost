@@ -198,7 +198,7 @@ sudo roost-ca revoke phone && sudo systemctl reload nginx
 
 | Ключ | По умолчанию | Смысл |
 |---|---|---|
-| `egress_profile` | `pinned` | `pinned` — только loopback, выход через локальный прокси; `proxied` — плюс адреса из ansible-переменной `egress_sandbox_allow` (в `roost.conf` их не задать); `direct` — без ограничений |
+| `egress_profile` | `pinned` | `pinned` — только loopback, выход через локальный прокси; `proxied` — плюс адреса из ansible-переменной `egress_sandbox_allow` (в `roost.conf` их не задать; при другом профиле роль с непустым списком падает); `direct` — без ограничений. Домашняя сеть — переменная `egress_sandbox_lan`: открыта и в `pinned`, и в `proxied`, принимает только частные диапазоны |
 | `proxy_url` | пусто | прокси, через который выходит агент. Пишется в `/etc/roost/agent-proxy.env` (0640) |
 | `expected_exit` | пусто | адрес, с которого трафик агента **должен** выходить. `doctor` сверяет |
 | `terminal` | `true` | ставить ли терминал |
