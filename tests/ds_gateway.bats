@@ -16,6 +16,12 @@
     echo "$output" | grep -q "queue: OK"
 }
 
+@test "ds_gateway: the TLS branch of the upstream connect proxies and verifies" {
+    run python3 "$BATS_TEST_DIRNAME/helpers/ds_gateway_selftest.py" tls
+    [ "$status" -eq 0 ]
+    echo "$output" | grep -q "tls: OK"
+}
+
 @test "ds_gateway: a hanging server drives the limit to 1, recovery raises it to 16" {
     run python3 "$BATS_TEST_DIRNAME/helpers/ds_gateway_selftest.py" dynamics
     [ "$status" -eq 0 ]

@@ -50,7 +50,12 @@
     - Reload systemd
     - Restart ds-gateway
 
+# In a dry run the unit file is only "would be installed": systemd knows
+# nothing about it yet, and asking for its state fails with "Could not find
+# the requested service". The dry run is a mandatory first step of every
+# deploy here, so it must pass: the real run starts the service.
 - name: Enable and start the gateway
+  when: not ansible_check_mode
   ansible.builtin.systemd:
     name: ds-gateway.service
     state: started

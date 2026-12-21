@@ -76,7 +76,11 @@ def load_config(path):
     cfg = dict(DEFAULT_CONFIG)
     if path and os.path.exists(path):
         with open(path, "r", encoding="utf-8") as f:
-            cfg.update(json.load(f))
+            # JSON has no comments; the ansible_managed marker (and anything
+            # else a human annotates) is stripped before parsing.
+            text = "".join(
+                line for line in f if not line.lstrip().startswith("#"))
+        cfg.update(json.loads(text))
     for key in ("limit_start", "limit_min", "limit_max"):
         cfg[key] = int(cfg[key])
     return cfg
@@ -216,9 +220,29 @@ async def connect_upstream(cfg):
         # Speak HTTP/1.1 only: offering h2 would let the server pick it and
         # turn our request line into an invalid preface.
         ctx.set_alpn_protocols(["http/1.1"])
-        reader, writer = await asyncio.wait_for(
-            asyncio.start_tls(reader, writer, ctx, server_hostname=host),
-            timeout=cfg["connect_timeout_sec"])
+        # The upgrade needs a FRESH protocol: reusing the one from
+        # open_connection replays connection_made into a StreamReader whose
+        # transport is already set ("Transport already set" assert inside
+        # SSLProtocol), and the connection dies on the spot (s8 2026-12-21).
+        loop = asyncio.get_running_loop()
+        plain_writer = writer
+        tls_reader = asyncio.StreamReader(limit=2 ** 16)
+        protocol = asyncio.StreamReaderProtocol(tls_reader)
+        # Timeout via asyncio.timeout, NOT wait_for: wait_for runs the
+        # coroutine in a child task, and that task boundary made the upgrade
+        # racy in testing. asyncio.timeout cancels this task instead of
+        # spawning one.
+        async with asyncio.timeout(cfg["connect_timeout_sec"]):
+            transport = await loop.start_tls(
+                writer.transport, protocol, ctx, server_hostname=host)
+        reader = tls_reader
+        writer = asyncio.StreamWriter(transport, protocol, reader, loop)
+        # The plain-leg objects must outlive the upgrade: dropping the last
+        # reference to the plain StreamWriter lets the collector close the
+        # underlying socket, and the fresh TLS transport dies with
+        # closing=True the moment the caller writes (s8 2026-12-21 -- the
+        # request left, nothing arrived, the upstream saw a reset).
+        writer._plain_leg = (plain_writer,)
     return reader, writer
 
 

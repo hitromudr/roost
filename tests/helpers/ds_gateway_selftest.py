@@ -14,6 +14,7 @@ import asyncio
 import json
 import os
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -87,7 +88,54 @@ async def start_upstream(fake):
     return server, port
 
 
-def spawn_gateway(port, upstream_port, state_file, extra):
+def make_cert(tmp):
+    """A self-signed cert the gateway trusts via SSL_CERT_FILE (which
+    ssl.create_default_context() reads). Exercises the TLS branch of
+    connect_upstream -- the branch a plain-HTTP fake never touches, and where
+    the module-level asyncio.start_tls bug hid until a live probe caught it
+    (2026-12-21)."""
+    key = os.path.join(tmp, "test.key")
+    crt = os.path.join(tmp, "test.crt")
+    subprocess.run(
+        ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+         "-keyout", key, "-out", crt, "-days", "2",
+         "-subj", "/CN=127.0.0.1",
+         "-addext", "subjectAltName=IP:127.0.0.1"],
+        check=True, capture_output=True)
+    return key, crt
+
+
+async def scenario_tls(tmp):
+    """The TLS branch: same proxying, but the upstream is TLS with a
+    self-signed cert the gateway is told to trust."""
+    fake = FakeUpstream()
+    key, crt = make_cert(tmp)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(crt, key)
+    server = await asyncio.start_server(fake.handle, "127.0.0.1", 0, ssl=ctx)
+    up_port = server.sockets[0].getsockname()[1]
+    port = free_port()
+    state = os.path.join(tmp, "tls-state.json")
+    proc = spawn_gateway(
+        port, up_port, state,
+        {"upstream_tls": True, "upstream_host": "127.0.0.1"},
+        env_extra={"SSL_CERT_FILE": crt})
+    try:
+        await asyncio.sleep(0.5)
+        results = await asyncio.gather(*[
+            one_request(port, {"i": i}) for i in range(5)])
+        assert fake.served == 5, "TLS upstream served %d of 5" % fake.served
+        for i, (status, data) in enumerate(results):
+            assert status == 200, "client %d got %d" % (i, status)
+            assert json.loads(data)["echo"]["i"] == i, "body distorted"
+        print("tls: OK (5/5 through a TLS upstream)")
+    finally:
+        proc.terminate()
+        server.close()
+        await server.wait_closed()
+
+
+def spawn_gateway(port, upstream_port, state_file, extra, env_extra=None):
     cfg = {
         "listen_hosts": ["127.0.0.1"],
         "port": port,
@@ -111,9 +159,11 @@ def spawn_gateway(port, upstream_port, state_file, extra):
     tmp = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
     json.dump(cfg, tmp)
     tmp.close()
+    env = dict(os.environ)
+    env.update(env_extra or {})
     proc = subprocess.Popen(
         [sys.executable, GATEWAY, "--config", tmp.name],
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
     return proc
 
 
@@ -243,6 +293,8 @@ async def amain():
     with tempfile.TemporaryDirectory(prefix="ds-gw-test-") as tmp:
         if which in ("queue", "all"):
             await scenario_queue(tmp)
+        if which in ("tls", "all"):
+            await scenario_tls(tmp)
         if which in ("dynamics", "all"):
             await scenario_dynamics(tmp)
     print("SELFTEST OK")

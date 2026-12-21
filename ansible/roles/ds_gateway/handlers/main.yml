@@ -4,6 +4,8 @@
     daemon_reload: true
 
 - name: Restart ds-gateway
+  # A dry run never installed the unit; restarting what is not there fails.
+  when: not ansible_check_mode
   ansible.builtin.systemd:
     name: ds-gateway.service
     state: restarted
