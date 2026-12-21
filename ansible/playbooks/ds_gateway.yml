@@ -1,0 +1,19 @@
+---
+# The DeepSeek gateway: a proxy on the stand that bounds how many tabs talk
+# to the DeepSeek server at once and adapts the bound to how the server
+# answers. Owner's word 2026-12-21 (~00:25 UTC): "ограничить число
+# одновременно запрашивающих сервер дипсика вкладок 16ю... чем медленней
+# отвечает, тем меньше вкладок одновременно могут писать серверу... от 16
+# при идеальном раскладе до одной в самом плохом".
+#
+#   ansible-playbook -i ansible/inventory ansible/playbooks/ds_gateway.yml --check
+#   ansible-playbook -i ansible/inventory ansible/playbooks/ds_gateway.yml
+#
+# The role is also part of stand.yml behind ds_gateway_enabled, so a full
+# stand run reproduces the gateway instead of forgetting it.
+- name: Install the DeepSeek gateway
+  hosts: stand
+  become: true
+  roles:
+    - role: ds_gateway
+      when: ds_gateway_enabled | bool

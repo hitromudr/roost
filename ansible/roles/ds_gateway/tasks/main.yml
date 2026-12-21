@@ -1,0 +1,58 @@
+---
+# Installs the DeepSeek gateway: a stdlib-only asyncio proxy that bounds how
+# many tabs talk to the DeepSeek server at once and adapts the bound to how
+# the server answers (owner's word 2026-12-21). Runs on one stand; the rest
+# only point their claude-ds profile at it.
+
+- name: Refuse a disabled gateway run that was asked for explicitly
+  ansible.builtin.assert:
+    that:
+      - ds_gateway_limit_min <= ds_gateway_limit_start
+      - ds_gateway_limit_start <= ds_gateway_limit_max
+    fail_msg: >-
+      limit bounds are inverted: min={{ ds_gateway_limit_min }},
+      start={{ ds_gateway_limit_start }}, max={{ ds_gateway_limit_max }}.
+
+- name: Create the install directory
+  ansible.builtin.file:
+    path: "{{ ds_gateway_install_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the gateway script
+  ansible.builtin.copy:
+    src: ds_gateway.py
+    dest: "{{ ds_gateway_install_dir }}/ds_gateway.py"
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Restart ds-gateway
+
+- name: Install the gateway config
+  ansible.builtin.template:
+    src: ds-gateway.json.j2
+    dest: "{{ ds_gateway_config_file }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart ds-gateway
+
+- name: Install the systemd unit
+  ansible.builtin.template:
+    src: ds-gateway.service.j2
+    dest: /etc/systemd/system/ds-gateway.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Reload systemd
+    - Restart ds-gateway
+
+- name: Enable and start the gateway
+  ansible.builtin.systemd:
+    name: ds-gateway.service
+    state: started
+    enabled: true
+    daemon_reload: true

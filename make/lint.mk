@@ -4,9 +4,11 @@
 # templates roles render. Globs are guarded so an empty match is not an error
 # while the tree is still filling up.
 # Role scripts have no extension on purpose — they are commands, not
-# libraries — so they are listed by location as well as by suffix.
+# libraries — so they are listed by location as well as by suffix. Python
+# under files/ is a service, not a shell script: shellcheck has nothing to
+# say about it (ds_gateway, 2026-12-21).
 SH_FILES = $(shell find . -name '*.sh' -not -path './.git/*' 2>/dev/null) \
-           $(shell find ansible -path '*/files/*' -type f 2>/dev/null) \
+           $(shell find ansible -path '*/files/*' -type f -not -name '*.py' -not -name '*.pyc' 2>/dev/null) \
            $(wildcard roost)
 
 lint: lint-sh lint-ansible ## Run all linters

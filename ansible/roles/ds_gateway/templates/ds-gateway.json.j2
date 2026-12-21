@@ -1,0 +1,20 @@
+{{ ansible_managed }}
+{
+  "listen_hosts": {{ ds_gateway_listen_hosts | to_json }},
+  "port": {{ ds_gateway_port }},
+  "upstream_host": {{ ds_gateway_upstream_host | to_json }},
+  "upstream_port": {{ ds_gateway_upstream_port }},
+  "upstream_tls": {{ ds_gateway_upstream_tls | bool | lower }},
+  "upstream_proxy": {{ ds_gateway_upstream_proxy | to_json }},
+  "limit_start": {{ ds_gateway_limit_start }},
+  "limit_min": {{ ds_gateway_limit_min }},
+  "limit_max": {{ ds_gateway_limit_max }},
+  "window_sec": {{ ds_gateway_window_sec }},
+  "ttfb_slow_ms": {{ ds_gateway_ttfb_slow_ms }},
+  "connect_timeout_sec": {{ ds_gateway_connect_timeout_sec }},
+  "response_head_timeout_sec": {{ ds_gateway_response_head_timeout_sec }},
+  "stall_timeout_sec": {{ ds_gateway_stall_timeout_sec }},
+  "client_head_timeout_sec": {{ ds_gateway_client_head_timeout_sec }},
+  "state_file": {{ ds_gateway_state_file | to_json }},
+  "history": {{ ds_gateway_history }}
+}

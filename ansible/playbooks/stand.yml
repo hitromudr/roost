@@ -27,6 +27,12 @@
       tags: [sessions]
     - role: env_sync
       tags: [env]
+    # The DeepSeek gateway runs on one stand (ds_gateway_enabled, s8); the
+    # others only point their claude-ds profile at it. Behind the flag so a
+    # stand that does not host it keeps the layout it had.
+    - role: ds_gateway
+      tags: [ds-gateway]
+      when: ds_gateway_enabled | default(false) | bool
     - role: terminal
       tags: [terminal]
     - role: expose

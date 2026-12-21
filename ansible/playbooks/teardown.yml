@@ -254,6 +254,25 @@
       changed_when: roost_links_removed.stdout | length > 0
       when: not ansible_check_mode
 
+    # The ds-gateway is roost-installed too (its config lives in /etc/roost,
+    # removed below, but the service and the script would keep running).
+    - name: Stop and disable the ds-gateway
+      ansible.builtin.systemd:
+        name: ds-gateway
+        state: stopped
+        enabled: false
+      failed_when: false
+      when: not ansible_check_mode
+
+    - name: Remove the ds-gateway unit and script
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/ds-gateway.service
+        - /usr/local/lib/ds-gateway
+      failed_when: false
+
     - name: Remove roost's configuration
       ansible.builtin.file:
         path: /etc/roost

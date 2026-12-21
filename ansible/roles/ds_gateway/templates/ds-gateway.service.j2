@@ -1,0 +1,27 @@
+{{ ansible_managed }}
+[Unit]
+Description=DeepSeek gateway: at most {{ ds_gateway_limit_max }} tabs talk to the server at once
+Documentation=file://{{ ds_gateway_install_dir }}/ds_gateway.py
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User={{ ds_gateway_user }}
+RuntimeDirectory=ds-gateway
+RuntimeDirectoryMode=0755
+ExecStart=/usr/bin/python3 {{ ds_gateway_install_dir }}/ds_gateway.py --config {{ ds_gateway_config_file }}
+Restart=always
+RestartSec=3
+
+# The gateway holds no credentials (Authorization passes through) and needs
+# no write access beyond its own state file.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/run/ds-gateway
+ProtectHome=read-only
+PrivateTmp=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

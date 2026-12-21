@@ -1,0 +1,54 @@
+---
+# ds_gateway: the concurrency-limiting proxy in front of the DeepSeek server.
+#
+# Owner's word 2026-12-21 (~00:25 UTC): at most 16 tabs may talk to the
+# DeepSeek server at once; the slower it answers, the fewer tabs may write to
+# it -- down to one in the worst case. Requests beyond the limit wait in a
+# queue, nobody is refused or cut off. Every number below is the config file
+# the gateway reads, not a constant in the code.
+
+# The service runs on one stand; the other stands only point their claude-ds
+# profile at it. Set per stand in group_vars (s8: true).
+ds_gateway_enabled: false
+
+# Both the LAN address (other stands, a6) and loopback (this machine's tools).
+ds_gateway_listen_hosts:
+  - 192.168.1.226
+  - 127.0.0.1
+ds_gateway_port: 11150
+
+# The upstream every request is forwarded to, and the egress path. The tabs
+# reach llm.exan.tech through the machine's own exit pool
+# (/etc/roost/agents/claude-glm.secret.env PROXY_URL), so the gateway asks
+# for the same CONNECT tunnel and the exit IP does not change with it.
+ds_gateway_upstream_host: llm.exan.tech
+ds_gateway_upstream_port: 443
+ds_gateway_upstream_tls: true
+ds_gateway_upstream_proxy: "http://127.0.0.1:11129"
+
+# The limit: starts wide, halves on any bad signal in a window, grows by one
+# on a clean one. Bounds are the owner's numbers.
+ds_gateway_limit_start: 16
+ds_gateway_limit_min: 1
+ds_gateway_limit_max: 16
+ds_gateway_window_sec: 30
+
+# First-byte latency above this (p95 of the window) means "the server is
+# slow". Placeholder until the healthy norm is measured on live traffic;
+# the state file carries p50/p95 to calibrate against.
+ds_gateway_ttfb_slow_ms: 30000
+
+ds_gateway_connect_timeout_sec: 15
+# No response head for this long = the "server hangs" failure mode.
+ds_gateway_response_head_timeout_sec: 120
+# No bytes for this long mid-stream = the stream is dead.
+ds_gateway_stall_timeout_sec: 300
+ds_gateway_client_head_timeout_sec: 60
+
+# Where the state JSON lands for status tools (ana-tabs and friends).
+ds_gateway_state_file: /run/ds-gateway/state.json
+ds_gateway_history: 240
+
+ds_gateway_install_dir: /usr/local/lib/ds-gateway
+ds_gateway_config_file: /etc/roost/ds-gateway.json
+ds_gateway_user: dms
