@@ -327,16 +327,40 @@ class Proxy:
                 ttfb_clock = time.monotonic()
 
             # 4. Response head. Silence here is the "server hangs" failure
-            #    the whole gateway exists for.
-            try:
-                resp_head = await asyncio.wait_for(
-                    ureader.readuntil(b"\r\n\r\n"), timeout=cfg["response_head_timeout_sec"])
-            except (asyncio.IncompleteReadError, asyncio.LimitOverrunError) as exc:
-                sig.bad("reset", repr(exc))
-                return
-            except TimeoutError:
+            #    the whole gateway exists for. The wait races the client
+            #    socket: a tab killed while the head is pending (Ctrl-C)
+            #    must free its slot at once, not after head-timeout. A live
+            #    client sends nothing between request and response, so
+            #    read(1) on its socket just blocks; b"" or a reset means it
+            #    is gone -- not a server problem, so no bad signal.
+            head_task = asyncio.ensure_future(ureader.readuntil(b"\r\n\r\n"))
+            client_gone = asyncio.ensure_future(creader.read(1))
+            done, _ = await asyncio.wait(
+                {head_task, client_gone},
+                timeout=cfg["response_head_timeout_sec"],
+                return_when=asyncio.FIRST_COMPLETED)
+            if not done:
+                head_task.cancel()
+                client_gone.cancel()
                 sig.bad("head-timeout", "%ds" % cfg["response_head_timeout_sec"])
                 return
+            if head_task not in done:
+                # The client went away while we were waiting for the head.
+                # (A stray byte lands here too: a well-behaved client sends
+                # nothing at this point, and the connection closes after
+                # this response anyway.) Free the slot quietly.
+                head_task.cancel()
+                client_gone.cancel()
+                return
+            client_gone.cancel()
+            exc = head_task.exception()
+            if exc is not None:
+                if isinstance(exc, (asyncio.IncompleteReadError,
+                                    asyncio.LimitOverrunError, ConnectionError)):
+                    sig.bad("reset", repr(exc))
+                    return
+                raise exc
+            resp_head = head_task.result()
             ttfb_ms = (time.monotonic() - ttfb_clock) * 1000.0
 
             rfirst, rheaders = parse_head(resp_head)

@@ -5,12 +5,15 @@ Covers the owner's acceptance points (2026-12-21):
   * a slow/hanging server drives the limit down to 1;
   * a healthy server raises it back to 16;
   * 30 clients never make the upstream see more than L concurrent requests;
-  * requests beyond L wait in the queue, complete, and are not distorted.
+  * requests beyond L wait in the queue, complete, and are not distorted;
+  * a client that vanishes while the response head is pending frees its slot
+    at once (not after head-timeout) and without a bad signal.
 
-Usage: ds_gateway_selftest.py [dynamics|queue|all]
+Usage: ds_gateway_selftest.py [dynamics|queue|gone|tls|all]
 """
 
 import asyncio
+import contextlib
 import json
 import os
 import socket
@@ -66,7 +69,19 @@ class FakeUpstream:
                 body = await asyncio.wait_for(
                     reader.readexactly(int(hmap["content-length"])), timeout=5)
             if self.mode == "hang":
-                await asyncio.sleep(30)  # the client (gateway) gives up first
+                # Hold the connection only while the gateway holds it: once
+                # the gateway gives up (head-timeout, client gone) and closes
+                # its side, this request no longer counts against the server.
+                # Without this, leftover 30 s sleeps from the hang phase stay
+                # in "concurrent" and poison the recovery assert (17 > 16,
+                # 2026-12-21).
+                tasks = [asyncio.ensure_future(reader.read()),
+                         asyncio.ensure_future(asyncio.sleep(30))]
+                await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                for t in tasks:
+                    t.cancel()
+                    with contextlib.suppress(BaseException):
+                        t.exception()
                 return
             await asyncio.sleep(self.delay)
             payload = b'{"echo":' + body + b"}"
@@ -288,11 +303,50 @@ async def scenario_dynamics(tmp):
         await server.wait_closed()
 
 
+async def scenario_client_gone(tmp):
+    """A client that walks away while the head is pending: the slot must
+    free at once (well before the 8 s head timeout) with no bad signal --
+    a killed tab is not a server problem (2026-12-21)."""
+    fake = FakeUpstream()
+    fake.mode = "hang"
+    server, up_port = await start_upstream(fake)
+    port = free_port()
+    state = os.path.join(tmp, "gone-state.json")
+    proc = spawn_gateway(port, up_port, state, {"response_head_timeout_sec": 8})
+    try:
+        await asyncio.sleep(0.5)
+        # One client sends its request, then vanishes (a tab's Ctrl-C).
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        body = b'{"gone":1}'
+        writer.write(
+            b"POST /v1/messages HTTP/1.1\r\nHost: x\r\n"
+            b"Content-Length: %d\r\n\r\n" % len(body) + body)
+        await writer.drain()
+        # The gateway must pick the request up first (in_flight goes to 1);
+        # otherwise "in_flight == 0" would pass before the test even starts.
+        st = await wait_for_state(state, lambda s: s["in_flight"] == 1, 5)
+        assert st is not None, "request never entered flight (last: %r)" % read_state(state)
+        writer.close()
+        # EOF delivered; the slot must come back long before the 8 s timeout.
+        st = await wait_for_state(
+            state,
+            lambda s: s["in_flight"] == 0 and s["total_bad"] == 0, 5)
+        assert st is not None, \
+            "slot not freed (or bad counted) before the 8s head-timeout (last: %r)" % read_state(state)
+        print("gone: OK (slot freed at once, no bad signal)")
+    finally:
+        proc.terminate()
+        server.close()
+        await server.wait_closed()
+
+
 async def amain():
     which = sys.argv[1] if len(sys.argv) > 1 else "all"
     with tempfile.TemporaryDirectory(prefix="ds-gw-test-") as tmp:
         if which in ("queue", "all"):
             await scenario_queue(tmp)
+        if which in ("gone", "all"):
+            await scenario_client_gone(tmp)
         if which in ("tls", "all"):
             await scenario_tls(tmp)
         if which in ("dynamics", "all"):

@@ -22,6 +22,12 @@
     echo "$output" | grep -q "tls: OK"
 }
 
+@test "ds_gateway: a client gone mid-head frees its slot at once, no bad signal" {
+    run python3 "$BATS_TEST_DIRNAME/helpers/ds_gateway_selftest.py" gone
+    [ "$status" -eq 0 ]
+    echo "$output" | grep -q "gone: OK"
+}
+
 @test "ds_gateway: a hanging server drives the limit to 1, recovery raises it to 16" {
     run python3 "$BATS_TEST_DIRNAME/helpers/ds_gateway_selftest.py" dynamics
     [ "$status" -eq 0 ]
